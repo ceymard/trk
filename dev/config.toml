@@ -1,0 +1,54 @@
+# trk configuration. Reloaded automatically when saved; an invalid file is
+# rejected (the previous config stays active) — check with `trk check`.
+#
+# Matchers (personal and project rules): app_id, exe_path, cmdline, title.
+# Values are RE2 regexes, unanchored (use ^…$ for exact). Matchers within a
+# rule must all match; any matching rule applies.
+
+[idle]
+timeout = "10s"
+
+# ---------------------------------------------------------------- personal
+# Personal windows are recorded as "personal" time for their program only:
+# their title and command line never reach the disk or the logs.
+#
+# sticky = true: once a window matched, it stays personal until it closes.
+# Needed for private browser windows, which only say so in their first title.
+
+[[personal]]
+app_id = '^brave-browser$'
+title  = '^(New Private Tab|Private New Tab) - Brave$'
+sticky = true
+
+[[personal]]  # title unverified
+app_id = '^microsoft-edge$'
+title  = 'InPrivate'
+sticky = true
+
+[[personal]]
+app_id = '^firefox$'
+title  = 'Private Browsing'
+
+# ---------------------------------------------------------------- projects
+# Evaluated when reporting (`trk report --by project`), so editing rules
+# applies to all past data. `name` may use capture groups: $1, ${name}.
+# Unmatched windows inherit the last project until a break:
+#   max_idle   idle/personal/none time in a row
+#   max_gap    unmatched window time since the last match
+#   breaks_on  app_id regexes that end the project when focused
+# Defaults below; each [[project]] may override them.
+
+[projects]
+max_idle  = "10m"
+max_gap   = "30m"
+breaks_on = []
+
+# [[project]]
+# app_id = '^foot$'
+# title  = '~/projects/(?P<repo>[\w-]+)'
+# name   = '${repo}'
+
+[[project]]
+app_id = '^foot$'
+title  = '~/projects/(?P<repo>[\w-]+)'
+name   = '${repo}'

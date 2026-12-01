@@ -1,0 +1,14 @@
+[Unit]
+Description=trk focused-window time tracker
+Documentation=file://@DOCDIR@/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=@BIN@ run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

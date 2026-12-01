@@ -1,0 +1,17 @@
+{"Ok":"Handled"}
+{"WorkspacesChanged":{"workspaces":[]}}
+{"WindowsChanged":{"windows":[{"id":1,"title":"~/src: tmux","app_id":"foot","pid":100,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false,"layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[800.0,600.0],"window_size":[800,600],"tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]},"focus_timestamp":{"secs":1,"nanos":0}},{"id":2,"title":"Example - Brave","app_id":"brave-browser","pid":200,"workspace_id":1,"is_focused":false,"is_floating":false,"is_urgent":false,"layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[800.0,600.0],"window_size":[800,600],"tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]},"focus_timestamp":{"secs":1,"nanos":0}}]}}
+{"KeyboardLayoutsChanged":{"keyboard_layouts":{"names":["English"],"current_idx":0}}}
+{"OverviewOpenedOrClosed":{"is_open":false}}
+{"TouchpadToggled":{"on":true}}
+{"WorkspaceActiveWindowChanged":{"workspace_id":1,"active_window_id":2}}
+{"WindowFocusChanged":{"id":2}}
+{"WindowFocusTimestampChanged":{"id":2,"focus_timestamp":{"secs":2,"nanos":0}}}
+{"WindowOpenedOrChanged":{"window":{"id":2,"title":"Other page - Brave","app_id":"brave-browser","pid":200,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false,"layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[800.0,600.0],"window_size":[800,600],"tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]},"focus_timestamp":{"secs":1,"nanos":0}}}}
+{"WindowOpenedOrChanged":{"window":{"id":3,"title":"New Private Tab - Brave","app_id":"brave-browser","pid":200,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false,"layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[800.0,600.0],"window_size":[800,600],"tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]},"focus_timestamp":{"secs":1,"nanos":0}}}}
+{"WindowFocusChanged":{"id":null}}
+{"OverviewOpenedOrClosed":{"is_open":true}}
+{"OverviewOpenedOrClosed":{"is_open":false}}
+{"WindowFocusChanged":{"id":3}}
+{"WindowClosed":{"id":3}}
+{"WindowFocusChanged":{"id":1}}
