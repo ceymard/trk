@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
-    "elt": "link:elt",
+    "elt": "^4.0.0-rc.2",
     "uplot": "^1.6.32"
   },
   "devDependencies": {

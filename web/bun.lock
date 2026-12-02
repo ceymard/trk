@@ -6,7 +6,7 @@
       "name": "trk-web",
       "dependencies": {
         "@floating-ui/dom": "^1.8.0",
-        "elt": "link:elt",
+        "elt": "^4.0.0-rc.2",
         "uplot": "^1.6.32",
       },
       "devDependencies": {
@@ -50,7 +50,7 @@
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
-    "elt": ["elt@link:elt", {}],
+    "elt": ["elt@4.0.0-rc.2", "", { "peerDependencies": { "@floating-ui/dom": "^1.7.6", "mutative": "1.x" }, "optionalPeers": ["@floating-ui/dom", "mutative"] }, "sha512-qSx893j6KTlvDmNkCM65N2tJ5NOHok+v1uzLxVZdXesPK2sNlyMM61/X0nzbAQhaFWTAw+ZrNIXJtQmR5Tmx+Q=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 
