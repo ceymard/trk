@@ -1,0 +1,11 @@
+[Unit]
+Description=trk web UI (http://127.0.0.1:7731)
+Documentation=file://@DOCDIR@/README.md
+
+[Service]
+ExecStart=@BIN@ serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

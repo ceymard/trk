@@ -6,9 +6,12 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/ceymard/trk/internal/match"
@@ -80,9 +83,9 @@ func (c *Config) ProjectFor(s match.Subject) (string, *ProjectRule, bool) {
 
 // Load reads and parses the file at path.
 func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := read(path)
 	if err != nil {
-		return nil, oops.In("config").Wrapf(err, "read config")
+		return nil, err
 	}
 	c, err := Parse(data)
 	if err != nil {
@@ -91,9 +94,28 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-type duration struct{ time.Duration }
+// LoadProjects returns the project rules of the file at path as written, uncompiled.
+func LoadProjects(path string) (ProjectsSpec, error) {
+	data, err := read(path)
+	if err != nil {
+		return ProjectsSpec{}, err
+	}
+	f, err := decode(data)
+	if err != nil {
+		return ProjectsSpec{}, oops.In("config").Wrapf(err, "%s", path)
+	}
+	return f.ProjectsSpec, nil
+}
 
-func (d *duration) UnmarshalText(b []byte) error {
+func read(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	return data, oops.In("config").Wrapf(err, "read config")
+}
+
+// Duration is a duration written as a string such as "10m".
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalText(b []byte) error {
 	v, err := time.ParseDuration(string(b))
 	if err != nil {
 		return oops.In("config").Wrapf(err, "duration")
@@ -102,16 +124,37 @@ func (d *duration) UnmarshalText(b []byte) error {
 	return nil
 }
 
-type limitsSpec struct {
-	MaxIdle  *duration `toml:"max_idle"`
-	MaxGap   *duration `toml:"max_gap"`
-	BreaksOn *[]string `toml:"breaks_on"`
+// MarshalText writes 10m and 1h30m rather than 10m0s and 1h30m0s.
+func (d Duration) MarshalText() ([]byte, error) {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return []byte(s), nil
 }
 
-type projectSpec struct {
+// LimitsSpec is the uncompiled form of [projects] and of a rule's overrides;
+// nil fields keep the inherited value.
+type LimitsSpec struct {
+	MaxIdle  *Duration `toml:"max_idle,omitempty" json:"max_idle,omitempty"`
+	MaxGap   *Duration `toml:"max_gap,omitempty" json:"max_gap,omitempty"`
+	BreaksOn *[]string `toml:"breaks_on,omitempty" json:"breaks_on,omitempty"`
+}
+
+// ProjectSpec is the uncompiled form of a [[project]] rule.
+type ProjectSpec struct {
+	Name string `toml:"name" json:"name"`
 	match.Spec
-	limitsSpec
-	Name string `toml:"name"`
+	LimitsSpec
+}
+
+// ProjectsSpec is the uncompiled project part of a config file.
+type ProjectsSpec struct {
+	Defaults LimitsSpec    `toml:"projects,omitempty" json:"projects"`
+	Rules    []ProjectSpec `toml:"project" json:"project"`
 }
 
 type personalSpec struct {
@@ -121,24 +164,17 @@ type personalSpec struct {
 
 type fileSpec struct {
 	Idle struct {
-		Timeout *duration `toml:"timeout"`
+		Timeout *Duration `toml:"timeout"`
 	} `toml:"idle"`
 	Personal []personalSpec `toml:"personal"`
-	Projects limitsSpec     `toml:"projects"`
-	Project  []projectSpec  `toml:"project"`
+	ProjectsSpec
 }
 
 // Parse decodes and validates a configuration.
 func Parse(data []byte) (*Config, error) {
-	var f fileSpec
-	dec := toml.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil {
-		var strict *toml.StrictMissingError
-		if errors.As(err, &strict) {
-			return nil, oops.In("config").New(strict.String())
-		}
-		return nil, oops.In("config").Wrapf(err, "parse")
+	f, err := decode(data)
+	if err != nil {
+		return nil, err
 	}
 
 	c := &Config{IdleTimeout: DefaultIdleTimeout}
@@ -157,21 +193,59 @@ func Parse(data []byte) (*Config, error) {
 		c.Personal = append(c.Personal, PersonalRule{Rule: r, Sticky: s.Sticky})
 	}
 
-	defaults, err := applyLimits(Limits{MaxIdle: DefaultMaxIdle, MaxGap: DefaultMaxGap}, f.Projects)
-	if err != nil {
-		return nil, oops.In("config").Wrapf(err, "projects")
-	}
-	for i, s := range f.Project {
-		p, err := compileProject(s, defaults)
-		if err != nil {
-			return nil, oops.In("config").Wrapf(err, "project[%d]", i)
-		}
-		c.Projects = append(c.Projects, p)
+	if c.Projects, err = f.Compile(); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
 
-func compileProject(s projectSpec, defaults Limits) (ProjectRule, error) {
+func decode(data []byte) (fileSpec, error) {
+	var f fileSpec
+	dec := toml.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		var strict *toml.StrictMissingError
+		if errors.As(err, &strict) {
+			return f, oops.In("config").New(strict.String())
+		}
+		return f, oops.In("config").Wrapf(err, "parse")
+	}
+	return f, nil
+}
+
+// DecodeProjectsJSON reads project rules as JSON, with the same keys as the
+// config file; unknown keys are errors, as in the file.
+func DecodeProjectsJSON(r io.Reader) (ProjectsSpec, error) {
+	var s ProjectsSpec
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	return s, oops.In("config").Wrapf(dec.Decode(&s), "decode project rules")
+}
+
+// TOML encodes the rules as config file sections.
+func (s ProjectsSpec) TOML() ([]byte, error) {
+	b, err := toml.Marshal(s)
+	return b, oops.In("config").Wrapf(err, "encode project rules")
+}
+
+// Compile validates the rules; errors name the faulty rule (project[i]).
+func (s ProjectsSpec) Compile() ([]ProjectRule, error) {
+	defaults, err := applyLimits(Limits{MaxIdle: DefaultMaxIdle, MaxGap: DefaultMaxGap}, s.Defaults)
+	if err != nil {
+		return nil, oops.In("config").Wrapf(err, "projects")
+	}
+	var out []ProjectRule
+	for i, r := range s.Rules {
+		p, err := compileProject(r, defaults)
+		if err != nil {
+			return nil, oops.In("config").Wrapf(err, "project[%d]", i)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func compileProject(s ProjectSpec, defaults Limits) (ProjectRule, error) {
 	if s.Name == "" {
 		return ProjectRule{}, oops.In("config").New("name is required")
 	}
@@ -194,14 +268,14 @@ func compileProject(s projectSpec, defaults Limits) (ProjectRule, error) {
 			return ProjectRule{}, oops.In("config").Errorf("name references group $%d but only %d exist", n, r.NumGroups())
 		}
 	}
-	l, err := applyLimits(defaults, s.limitsSpec)
+	l, err := applyLimits(defaults, s.LimitsSpec)
 	if err != nil {
 		return ProjectRule{}, err
 	}
 	return ProjectRule{Rule: r, Name: s.Name, Limits: l}, nil
 }
 
-func applyLimits(base Limits, s limitsSpec) (Limits, error) {
+func applyLimits(base Limits, s LimitsSpec) (Limits, error) {
 	if s.MaxIdle != nil {
 		if s.MaxIdle.Duration < 0 {
 			return Limits{}, oops.In("config").New("max_idle must not be negative")

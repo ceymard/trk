@@ -3,7 +3,7 @@
 Time tracker for the niri Wayland compositor. Records which window/program has focus, for how long, and when the user is idle. Written in Go.
 
 - Module: `github.com/ceymard/trk`
-- Binary: `trk` (subcommands `run`, `report`)
+- Binary: `trk` (subcommands `run`, `report`, `check`, `serve`)
 
 ## 1. Inputs
 
@@ -203,26 +203,77 @@ Algorithm over chronologically ordered spans:
 - `trk check [--config]` — validate the config file.
 - `trk report [--from DATE] [--to DATE] [--by k1,k2,…] [--include-personal] [--json] [--verbose]`
   - defaults: today, `--by program`; `--to` is inclusive
-  - grouping keys: `project`, `program` (`app_id`, falling back to the executable's base name), `title`, `day` (local time; spans crossing midnight are split); `--by` is a comma list for nested breakdowns, sorted by duration
+  - grouping keys: `project`, `program` (`app_id`, falling back to the executable's base name), `title`, `day` (local time; spans crossing midnight are split), `hour` (hour of the local day, `14:00`, summed across days; `--by day,hour` for absolute hours; spans are split at local hour boundaries, so the doubled hour when clocks go back holds two hours and the skipped one never appears); `--by` is a comma list for nested breakdowns, sorted by duration
   - only totals are reported, so merging adjacent identical spans is unnecessary
   - idle and none time appear only in the totals line, not in groups
   - personal time shows as a single "(personal)" line; `--include-personal` breaks it down by the grouping keys (its title is `(personal)`)
   - `(no project)` row for unassigned time
   - `--verbose` splits project time into matched vs inherited
   - `--json` for machine output (durations in seconds)
+- `trk serve [--addr] [--config] [--db] [--assets DIR]` — the web UI and its JSON API (section 9). `--addr` defaults to `127.0.0.1:7731`; `--assets` serves the UI from a directory instead of the copy embedded in the binary (development).
 
 ## 7. Build & install
 
 - Per-user install, `PREFIX=~/.local`:
-  - `make install` — binary to `~/.local/bin/trk`, user unit `~/.config/systemd/user/trk.service` (bound to `graphical-session.target`, `Restart=on-failure`), `systemctl --user enable --now trk`
-  - `make uninstall` — remove binary and unit, keep data and config
+  - `make install` — binary to `~/.local/bin/trk`, user unit `~/.config/systemd/user/trk.service` (bound to `graphical-session.target`, `Restart=on-failure`), user unit `trk-web.service` (`trk serve`, wanted by `default.target`: it needs no display), both enabled and restarted
+  - `make uninstall` — remove binary and units, keep data and config
   - `make purge` — also delete `~/.local/share/trk/` and `~/.config/trk/`
 - Database: `~/.local/share/trk/trk.db`.
 - `make dev` — build and run in the foreground with debug logging (every niri event and idle transition), using `./dev/config.toml` (idle timeout 10s) and `./dev/track.db`; coexists with the installed daemon.
 - `make dev-report` — `trk report` against the dev database.
+- `make dev-web` — rebuilds the UI on save and serves it from disk with `trk serve --assets` on `127.0.0.1:7732`, against the dev database.
+- The UI is built with `bun build web/index.html` into `internal/web/dist/` (git-ignored) and embedded with `go:embed`; `make build` and `make test` build it first, so a plain `go build` on a fresh checkout fails. `make test` also runs `bun check` (types) and Biome with elt's lint plugins.
 - `README.md` documents installation and data/config locations.
 
-## 8. Testing
+## 8. Bar widget (Dux Modular Shell plugin)
+
+- `dms-plugin/`, symlinked into `~/.config/dms/plugins/trk` by `make install-plugin`.
+- Reads data only through `trk report --json --by project,program --from … --to …`; no new output format, no direct database access.
+  - one query per refresh: the per-app view sums program children across projects; `(personal)` has no children and stays one row
+  - never passes `--include-personal` and never groups by `title`, so personal windows stay a single opaque line
+- Bar: today's active time (personal excluded), refreshed every 60s by default (30s / 5min selectable; trk writes the open span every ~30s, so faster is pointless).
+- Popout: period today / week (starting Monday) / month, view apps / projects; projects show their top 3 apps. Week and month are queried only while the popout is open.
+- `trk` path defaults to `~/.local/bin/trk`, overridable in the plugin settings: the shell is started by niri, whose PATH usually lacks `~/.local/bin`.
+- "Open in browser" opens the web UI (section 9) on the popout's period, `by=program` for apps and `by=project,program` for projects, with `xdg-open`. The address defaults to `http://127.0.0.1:7731`, overridable in the settings.
+
+## 9. Web server
+
+`trk serve`, run by the always-on user unit `trk-web.service`. Querying beyond the bar widget: any range and grouping, time series, the spans behind a report row, and trying project rules on history.
+
+### 9.1 Access and privacy
+
+- Listens on `127.0.0.1:7731`, no authentication: a single-user desktop. A non-loopback `--addr` logs a warning.
+- On a loopback address, requests whose `Host` header isn't `localhost`, `127.0.0.1` or `[::1]` with the listening port get 403: otherwise a web page whose domain is rebound to 127.0.0.1 could read titles from the API.
+- Access logs hold method, path, status and duration only: query strings and bodies can quote titles.
+- The span list never carries command lines (they can hold private URLs); its row type has no field for one.
+- Personal spans stay one opaque `(personal)` row unless the request asks for `include_personal`, as in `trk report`.
+- The database is opened on first use and never created: the unit may start before the recorder.
+- The config file is read on every request, as `trk report` does: no reload logic, and an invalid file shows as an error.
+
+### 9.2 API
+
+All errors are `{"error": "…"}`, 400 for a bad request (bad date, unknown key, invalid rule), 500 otherwise.
+
+| Request | Answer |
+|---|---|
+| `GET /api/report?from&to&by&include_personal&verbose` | Exactly `trk report --json` |
+| `POST /api/report?…` with project rules as JSON | The same report, using these rules instead of the config file's (rule lab). Invalid rules reject the whole run, naming the faulty rule (`project[i]`) |
+| `GET /api/spans?from&to&by&include_personal&path=…&title=RE` | `{spans, truncated}`: the spans counted in the report row named by `path` (one value per level, from the top). The row is found by the same code that builds the report, so the spans' durations add up to the row's; a span crossing a day or hour boundary keeps only its parts in that row. `title` is an RE2 regex. At most 50,000 rows |
+| `GET /api/config/projects` | The config file's `[projects]` and `[[project]]` as written, uncompiled |
+| `POST /api/rules/toml` | The posted rules as config file sections, encoded by the TOML library (quoting regexes by hand is error-prone) |
+
+Rules as JSON use the config file's keys (`{"projects": {…}, "project": [{"name", "app_id", …, "max_idle", "breaks_on"}]}`), durations as strings (`"10m"`); unknown keys are errors, as in the file.
+
+### 9.3 UI
+
+- Built with elt (`elt@next`) and `elt/ui`; tables are the read-only Object Editor (`elt/editor`), graphs uPlot (small, canvas, made for time series). Source in `web/`.
+- The whole view state (tab, range, grouping, toggles, drilled row, title filter) lives in the URL query: views can be bookmarked and the bar widget links to them. Changing tab or drilling in adds a history entry; editing a field replaces it.
+- Report tab: stacked bars of the first grouping key over time (hourly for a single day, daily otherwise; 8 largest series, the rest as "other"; the collapsed personal row is left out, having no bucket), the totals, and the report table. A row's next level opens as a column to the right. Each row has a share bar (of its parent) and a "spans" link to the Spans tab filtered on that row.
+- Spans tab: the span list of the drilled row, with a title regex filter.
+- Rule lab: the config file's project rules in an editable table; Run shows the report with them; nothing is saved, "Copy as TOML" puts them on the clipboard for the config file. Personal rules are not offered: they apply only when time is recorded.
+- Tables use `object(...)` rows only: elt's table mode takes no other `values` type, and each cell uses the widget its column declares (needs an elt newer than 4.0.0-rc.1; `web/package.json` links the local checkout until it is published).
+
+## 10. Testing
 
 - Fake niri Unix socket replaying recorded event-stream JSON (`testdata/`, captured from a real session; private titles scrubbed before commit).
 - Idle source behind an interface (inject `idled` / `resumed`).

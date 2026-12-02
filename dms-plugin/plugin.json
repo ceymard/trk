@@ -1,0 +1,14 @@
+{
+  "id": "trk",
+  "name": "trk",
+  "description": "Time tracked by trk, by app and by project",
+  "version": "0.1.0",
+  "author": "Christophe Eymard",
+  "icon": "schedule",
+  "type": "widget",
+  "capabilities": ["dankbar-widget"],
+  "component": "./TrkWidget.qml",
+  "settings": "./TrkSettings.qml",
+  "requires_dms": ">=2.0.0",
+  "permissions": ["settings_read", "settings_write", "shell_execute"]
+}

@@ -1,3 +1,5 @@
 /trk
 /dev/*.db*
 /testdata/raw-*.jsonl
+/internal/web/dist/
+/web/node_modules/

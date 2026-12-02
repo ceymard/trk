@@ -16,6 +16,7 @@ commands:
   run      record (daemon)
   report   print a report
   check    validate the config file
+  serve    web UI and JSON API
 
 Run "trk <command> -h" for flags.
 `
@@ -33,6 +34,8 @@ func main() {
 		err = reportCmd(os.Args[2:])
 	case "check":
 		err = checkCmd(os.Args[2:])
+	case "serve":
+		err = serveCmd(os.Args[2:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 		return

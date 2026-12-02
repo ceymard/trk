@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ import (
 )
 
 // Keys are the valid grouping keys.
-var Keys = []string{"project", "program", "title", "day"}
+var Keys = []string{"project", "program", "title", "day", "hour"}
 
 const (
 	personalKey  = "(personal)"
@@ -56,10 +57,8 @@ type Report struct {
 
 // Build aggregates spans (chronological) into a Report.
 func Build(cfg *config.Config, spans []span.Span, opts Options) (*Report, error) {
-	for _, k := range opts.By {
-		if !valid(k) {
-			return nil, oops.In("report").Errorf("unknown grouping key %q (valid: %s)", k, strings.Join(Keys, ", "))
-		}
+	if err := checkKeys(opts.By); err != nil {
+		return nil, err
 	}
 	assign := project.Assign(cfg, spans)
 	root := &Node{}
@@ -78,17 +77,9 @@ func Build(cfg *config.Config, spans []span.Span, opts Options) (*Report, error)
 		case span.Window:
 			r.Totals.Active += s.Duration
 		}
-		for _, part := range splitDays(s) {
-			var path []string
-			if s.Kind == span.Personal && !opts.IncludePersonal {
-				path = []string{personalKey}
-			} else {
-				for _, k := range opts.By {
-					path = append(path, keyOf(k, part, assign[i]))
-				}
-			}
+		for _, part := range parts(s, opts.By) {
 			n := root
-			for _, k := range path {
+			for _, k := range groupPath(part, assign[i], opts) {
 				n = n.child(k)
 				n.Duration += part.Duration
 				if assign[i].Project != "" {
@@ -104,6 +95,28 @@ func Build(cfg *config.Config, spans []span.Span, opts Options) (*Report, error)
 	root.sort()
 	r.Groups = root.Children
 	return r, nil
+}
+
+func checkKeys(by []string) error {
+	for _, k := range by {
+		if !valid(k) {
+			return oops.In("report").Errorf("unknown grouping key %q (valid: %s)", k, strings.Join(Keys, ", "))
+		}
+	}
+	return nil
+}
+
+// groupPath is the report row a span part counts toward. Personal time
+// collapses into one opaque row unless IncludePersonal.
+func groupPath(part span.Span, a project.Assignment, opts Options) []string {
+	if part.Kind == span.Personal && !opts.IncludePersonal {
+		return []string{personalKey}
+	}
+	path := make([]string, len(opts.By))
+	for j, k := range opts.By {
+		path[j] = keyOf(k, part, a)
+	}
+	return path
 }
 
 func valid(k string) bool {
@@ -137,26 +150,44 @@ func keyOf(k string, s span.Span, a project.Assignment) string {
 		return s.Subject.Title
 	case "day":
 		return s.Start.Format(time.DateOnly)
+	case "hour":
+		return fmt.Sprintf("%02d:00", s.Start.Hour())
 	}
 	return ""
 }
 
-// splitDays cuts a span at local midnights.
-func splitDays(s span.Span) []span.Span {
+// parts cuts a span at local hours when grouping by hour, else at local
+// midnights, so that day and hour keys hold for the whole part.
+func parts(s span.Span, by []string) []span.Span {
+	next := nextMidnight
+	if slices.Contains(by, "hour") {
+		next = nextHour
+	}
 	var out []span.Span
 	for s.Duration > 0 {
-		y, m, d := s.Start.Date()
-		next := time.Date(y, m, d+1, 0, 0, 0, 0, s.Start.Location())
-		if !s.End().After(next) {
+		b := next(s.Start)
+		if !s.End().After(b) {
 			return append(out, s)
 		}
 		part := s
-		part.Duration = next.Sub(s.Start)
+		part.Duration = b.Sub(s.Start)
 		out = append(out, part)
 		s.Duration -= part.Duration
-		s.Start = next
+		s.Start = b
 	}
 	return out
+}
+
+func nextMidnight(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d+1, 0, 0, 0, 0, t.Location())
+}
+
+// nextHour adds what remains of the local hour, rather than building h+1 with
+// time.Date, which is ambiguous when clocks go back.
+func nextHour(t time.Time) time.Time {
+	in := time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
+	return t.Add(time.Hour - in)
 }
 
 func (n *Node) child(k string) *Node {
@@ -246,8 +277,8 @@ type jsonNode struct {
 	Children  []*jsonNode `json:"children,omitempty"`
 }
 
-// WriteJSON writes the report as JSON (durations in seconds).
-func (r *Report) WriteJSON(w io.Writer) error {
+// JSON is the report as written by WriteJSON (durations in seconds).
+func (r *Report) JSON() any {
 	var conv func([]*Node) []*jsonNode
 	conv = func(ns []*Node) []*jsonNode {
 		var out []*jsonNode
@@ -257,7 +288,7 @@ func (r *Report) WriteJSON(w io.Writer) error {
 		}
 		return out
 	}
-	v := map[string]any{
+	return map[string]any{
 		"by": r.Opts.By,
 		"totals": map[string]int64{
 			"active": secs(r.Totals.Active), "personal": secs(r.Totals.Personal),
@@ -265,9 +296,37 @@ func (r *Report) WriteJSON(w io.Writer) error {
 		},
 		"groups": conv(r.Groups),
 	}
+}
+
+// WriteJSON writes the report as indented JSON.
+func (r *Report) WriteJSON(w io.Writer) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	return enc.Encode(r.JSON())
 }
 
 func secs(d time.Duration) int64 { return int64(d.Round(time.Second).Seconds()) }
+
+// Range turns inclusive YYYY-MM-DD bounds into [start, end) local midnights.
+// An empty from is the day of now, an empty to is from.
+func Range(from, to string, now time.Time) (start, end time.Time, err error) {
+	if start, err = day(from, now); err != nil {
+		return start, end, oops.In("report").Wrapf(err, "from")
+	}
+	last, err := day(to, start)
+	if err != nil {
+		return start, end, oops.In("report").Wrapf(err, "to")
+	}
+	if end = last.AddDate(0, 0, 1); !end.After(start) {
+		return start, end, oops.In("report").New("to is before from")
+	}
+	return start, end, nil
+}
+
+func day(s string, def time.Time) (time.Time, error) {
+	if s == "" {
+		y, m, d := def.Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.Local), nil
+	}
+	return time.ParseInLocation(time.DateOnly, s, time.Local)
+}

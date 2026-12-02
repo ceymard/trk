@@ -25,18 +25,11 @@ func reportCmd(args []string) error {
 	verbose := fs.Bool("verbose", false, "split project time into matched / inherited")
 	fs.Parse(args)
 
-	start, err := day(*from, time.Now())
+	start, end, err := report.Range(*from, *to, time.Now())
 	if err != nil {
-		return oops.Wrapf(err, "--from")
+		return err
 	}
-	last, err := day(*to, start)
-	if err != nil {
-		return oops.Wrapf(err, "--to")
-	}
-	end := last.AddDate(0, 0, 1)
-	if !end.After(start) {
-		return oops.New("--to is before --from")
-	}
+	last := end.AddDate(0, 0, -1)
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -71,15 +64,6 @@ func reportCmd(args []string) error {
 	}
 	r.WriteText(os.Stdout)
 	return nil
-}
-
-// day parses YYYY-MM-DD as local midnight; empty means the day of def.
-func day(s string, def time.Time) (time.Time, error) {
-	if s == "" {
-		y, m, d := def.Date()
-		return time.Date(y, m, d, 0, 0, 0, 0, time.Local), nil
-	}
-	return time.ParseInLocation(time.DateOnly, s, time.Local)
 }
 
 func checkCmd(args []string) error {

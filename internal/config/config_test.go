@@ -1,6 +1,9 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +175,64 @@ func TestInvalidConfigs(t *testing.T) {
 func TestErrorMentionsRuleIndex(t *testing.T) {
 	_, err := Parse([]byte("[[personal]]\napp_id='ok'\n[[personal]]\ntitle='('"))
 	if err == nil || !strings.Contains(err.Error(), "personal[1]") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The rule lab prefills from the file as JSON and exports back to TOML: rules
+// must survive both trips unchanged, quotes and backslashes included.
+func TestProjectsSpecRoundTrips(t *testing.T) {
+	src := full + `
+[[project]]
+title = '''it's "quoted" \d+ \\ end'''
+name  = 'q'
+`
+	f, err := decode([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := f.ProjectsSpec
+
+	b, err := want.TOML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := decode(b)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	if !reflect.DeepEqual(back.ProjectsSpec, want) {
+		t.Fatalf("TOML round trip:\n%s\ngot  %+v\nwant %+v", b, back.ProjectsSpec, want)
+	}
+	if strings.Contains(string(b), "0s") {
+		t.Errorf("durations not compact:\n%s", b)
+	}
+
+	j, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromJSON, err := DecodeProjectsJSON(bytes.NewReader(j))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, j)
+	}
+	if !reflect.DeepEqual(fromJSON, want) {
+		t.Fatalf("JSON round trip:\n%s\ngot  %+v\nwant %+v", j, fromJSON, want)
+	}
+	if _, err := fromJSON.Compile(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProjectsJSONStrict(t *testing.T) {
+	if _, err := DecodeProjectsJSON(strings.NewReader(`{"project":[{"name":"x","titel":"y"}]}`)); err == nil {
+		t.Fatal("unknown key accepted")
+	}
+	s, err := DecodeProjectsJSON(strings.NewReader(`{"project":[{"name":"a","app_id":"x"},{"name":"${b}","title":"(?P<a>x)"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Compile(); err == nil || !strings.Contains(err.Error(), "project[1]") {
 		t.Fatalf("got %v", err)
 	}
 }

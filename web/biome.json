@@ -1,0 +1,34 @@
+{
+  "files": { "includes": ["src/**"] },
+  "assist": { "actions": { "source": { "organizeImports": "off" } } },
+  "javascript": { "formatter": { "indentStyle": "space", "lineWidth": 120, "semicolons": "asNeeded" } },
+  "linter": {
+    "rules": {
+      "a11y": {
+        "useButtonType": "off",
+        "noLabelWithoutControl": "off"
+      },
+      "correctness": { "noVoidElementsWithChildren": "off" }
+    }
+  },
+  "plugins": [
+    "./node_modules/elt/lint/no-add-observer.grit",
+    "./node_modules/elt/lint/no-node-mutation.grit",
+    "./node_modules/elt/lint/no-raw-dom-insertion.grit",
+    "./node_modules/elt/lint/icon-button-name.grit",
+    "./node_modules/elt/lint/out-prefix.grit",
+    "./node_modules/elt/lint/out-no-read.grit",
+    "./node_modules/elt/lint/no-event-listener.grit",
+    "./node_modules/elt/lint/attr-declare.grit",
+    "./node_modules/elt/lint/await-activate.grit",
+    "./node_modules/elt/lint/fragment-decorator.grit",
+    "./node_modules/elt/lint/observable-prefix.grit",
+    "./node_modules/elt/lint/css-top-level.grit",
+    "./node_modules/elt/lint/css-class-prefix.grit",
+    "./node_modules/elt/lint/css-one-rule.grit",
+    "./node_modules/elt/lint/no-margin.grit",
+    "./node_modules/elt/lint/theme-colors.grit",
+    "./node_modules/elt/lint/motion-tokens.grit",
+    "./node_modules/elt/lint/layout-css.grit"
+  ]
+}

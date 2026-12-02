@@ -21,10 +21,10 @@ type Subject struct {
 // Spec is the uncompiled form of a rule, as found in the config file.
 // Empty fields are ignored.
 type Spec struct {
-	AppID   string `toml:"app_id"`
-	ExePath string `toml:"exe_path"`
-	Cmdline string `toml:"cmdline"`
-	Title   string `toml:"title"`
+	AppID   string `toml:"app_id,omitempty" json:"app_id,omitempty"`
+	ExePath string `toml:"exe_path,omitempty" json:"exe_path,omitempty"`
+	Cmdline string `toml:"cmdline,omitempty" json:"cmdline,omitempty"`
+	Title   string `toml:"title,omitempty" json:"title,omitempty"`
 }
 
 type field struct {

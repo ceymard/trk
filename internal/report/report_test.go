@@ -3,6 +3,9 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,5 +166,106 @@ func TestFormatDuration(t *testing.T) {
 		if got := FormatDuration(d); got != want {
 			t.Errorf("FormatDuration(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+func hours(t *testing.T, spans []span.Span) map[string]time.Duration {
+	t.Helper()
+	cfg, _ := config.Parse(nil)
+	r, err := Build(cfg, spans, Options{By: []string{"hour"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]time.Duration{}
+	for _, n := range r.Groups {
+		got[n.Key] = n.Duration
+	}
+	return got
+}
+
+func TestByHourSplitsAtLocalHours(t *testing.T) {
+	got := hours(t, []span.Span{
+		mk(30, 105, span.Window, "foot", ""),      // 09:30 → 11:15
+		mk(24*60+50, 20, span.Window, "foot", ""), // next day 09:50 → 10:10: same hours, summed
+	})
+	want := map[string]time.Duration{"09:00": 40 * time.Minute, "10:00": 70 * time.Minute, "11:00": 15 * time.Minute}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestByHourAcrossClockChanges(t *testing.T) {
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Skip(err)
+	}
+	w := func(start time.Time, d time.Duration) span.Span {
+		return span.Span{Start: start, Duration: d, Kind: span.Window, Subject: match.Subject{AppID: "foot"}}
+	}
+	// 2026-10-25 03:00 CEST → 02:00 CET: the 02:00 hour happens twice.
+	back := hours(t, []span.Span{w(time.Date(2026, 10, 25, 1, 30, 0, 0, paris), 3*time.Hour)})
+	if want := map[string]time.Duration{"01:00": 30 * time.Minute, "02:00": 2 * time.Hour, "03:00": 30 * time.Minute}; !reflect.DeepEqual(back, want) {
+		t.Fatalf("clocks back: got %v", back)
+	}
+	// 2026-03-29 02:00 CET → 03:00 CEST: there is no 02:00 hour.
+	fwd := hours(t, []span.Span{w(time.Date(2026, 3, 29, 1, 30, 0, 0, paris), time.Hour)})
+	if want := map[string]time.Duration{"01:00": 30 * time.Minute, "03:00": 30 * time.Minute}; !reflect.DeepEqual(fwd, want) {
+		t.Fatalf("clocks forward: got %v", fwd)
+	}
+}
+
+// Drilling into any row lists exactly the time the row reports.
+func TestListAddsUpToEveryRow(t *testing.T) {
+	cfg, _ := config.Parse([]byte(cfgSrc))
+	spans := append(sample(), mk(14*60+50, 20, span.Window, "code", "x [trk]"), mk(15*60+20, 70, span.Personal, "firefox", ""))
+	for _, opts := range []Options{
+		{By: []string{"project", "program", "hour"}},
+		{By: []string{"hour", "title"}, IncludePersonal: true},
+	} {
+		r, err := Build(cfg, spans, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var walk func([]*Node, []string)
+		walk = func(ns []*Node, path []string) {
+			for _, n := range ns {
+				p := append(slices.Clone(path), n.Key)
+				rows, _, err := List(cfg, spans, Filter{Options: opts, Path: p})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var sum time.Duration
+				for _, row := range rows {
+					sum += row.Duration
+				}
+				if sum != n.Duration {
+					t.Errorf("%v %v: rows add up to %v, row says %v", opts.By, p, sum, n.Duration)
+				}
+				walk(n.Children, p)
+			}
+		}
+		walk(r.Groups, nil)
+	}
+}
+
+func TestListHidesCollapsedPersonal(t *testing.T) {
+	cfg, _ := config.Parse(nil)
+	opts := Options{By: []string{"program"}}
+	rows, _, _ := List(cfg, sample(), Filter{Options: opts, Path: []string{"(personal)"}})
+	if len(rows) != 1 || rows[0].Program != "" || rows[0].Title != "" {
+		t.Fatalf("collapsed: %+v", rows)
+	}
+	opts.IncludePersonal = true
+	rows, _, _ = List(cfg, sample(), Filter{Options: opts, Path: []string{"firefox"}})
+	if len(rows) != 3 || rows[1].Kind != span.Personal || rows[1].Program != "firefox" || rows[1].Title != "(personal)" {
+		t.Fatalf("included: %+v", rows)
+	}
+}
+
+func TestListTitleAndLimit(t *testing.T) {
+	cfg, _ := config.Parse(nil)
+	rows, truncated, _ := List(cfg, sample(), Filter{Options: Options{By: []string{"program"}}, Title: regexp.MustCompile("o"), Limit: 1})
+	if len(rows) != 1 || !truncated || rows[0].Title != "main.go [trk]" {
+		t.Fatalf("got %+v %v", rows, truncated)
 	}
 }
